@@ -314,23 +314,7 @@ public class GlgGui extends JFrame implements ChannelList, Runnable  {
                             }
                 });
 
-                engine1.getLoadWorker().exceptionProperty().addListener(new ChangeListener<Throwable>() {
-                            public void changed(ObservableValue<? extends Throwable> o, Throwable old, final Throwable value) {
-                                if (engine1.getLoadWorker().getState() == FAILED) {
-                                    SwingUtilities.invokeLater(new Runnable() {
-                                        @Override public void run() {
-                                            JOptionPane.showMessageDialog(
-                                                    panel,
-                                                    (value != null) ?
-                                                    engine1.getLocation() + "\n" + value.getMessage() :
-                                                    engine1.getLocation() + "\nUnexpected error.",
-                                                    "Loading error...",
-                                                    JOptionPane.ERROR_MESSAGE);
-                                        }
-                                    });
-                                }
-                            }
-                        });
+                watchLoad(engine1);
                 jfxPanel1.setScene(new Scene(view1));
 
                 // Safety WE + LEGEND scene (replaces former VIM webview)
@@ -349,6 +333,29 @@ public class GlgGui extends JFrame implements ChannelList, Runnable  {
                 legendPane.prefWidthProperty().bind(safetyRoot.widthProperty().multiply(0.5));
 
                 jfxPanel2.setScene(new Scene(safetyRoot));
+            }
+        });
+    }
+    // A failed page load (network blip, server restart) is logged and retried
+    // after 30 s. It used to raise a modal JOptionPane that stayed on the wall
+    // display until somebody clicked OK.
+    private void watchLoad(final WebEngine engine) {
+        final javafx.animation.PauseTransition retry =
+            new javafx.animation.PauseTransition(javafx.util.Duration.seconds(30));
+        retry.setOnFinished(e -> {
+            String url = engine.getLocation();
+            if (url != null && !url.isEmpty()) engine.load(url);
+        });
+        engine.getLoadWorker().stateProperty().addListener(new ChangeListener<State>() {
+            public void changed(ObservableValue<? extends State> o, State old, State state) {
+                if (state == FAILED) {
+                    Throwable ex = engine.getLoadWorker().getException();
+                    logger.warning("GlgGui:watchLoad> Loading " + engine.getLocation() + " failed ("
+                                   + (ex != null ? ex.getMessage() : "unknown error") + "), retry in 30 s");
+                    retry.playFromStart();
+                } else if (state == State.SUCCEEDED) {
+                    retry.stop();
+                }
             }
         });
     }
