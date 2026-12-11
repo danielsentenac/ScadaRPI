@@ -120,7 +120,7 @@ public class Main {
         // Create MaxiGauge device
         Device mg = new MaxiGauge("MG",
                                   0, // Modbus start offset (MaxiGauge is the first device created)
-                                  "/dev/serial/by-id/usb-FTDI_USB-COM485_Plus4_FT2Z69WT-if00-port0",
+                                  "/dev/serial/by-id/usb-FTDI_USB-COM485_Plus4_FTU7DJW1-if00-port0",
                                   Baud._9600, 
                                   DataBits._8,  
                                   Parity.NONE, 
@@ -134,7 +134,7 @@ public class Main {
         // Create TurboPfeifferDCU device
         Device dcu = new TurboPfeifferDCU("DCU",
                                           mg.mbRegisterEnd, // Modbus start offset
-                                          "/dev/serial/by-id/usb-FTDI_USB-COM485_Plus4_FT79IY3R-if00-port0", 
+                                          "/dev/serial/by-id/usb-FTDI_USB-COM485_Plus4_FTU7DJW1-if01-port0", 
                                           Baud._9600, 
                                           DataBits._8,  
                                           Parity.NONE, 
