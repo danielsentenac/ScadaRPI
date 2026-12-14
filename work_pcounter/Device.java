@@ -71,8 +71,11 @@ public abstract class Device extends DataManager implements Runnable, DataTypes 
       // check commandSet queue
       DataElement dataElement = null;
       try {
-         if (!commandSetQueue.isEmpty()) {
-            dataElement = commandSetQueue.pop();
+         synchronized (commandSetQueue) {
+            if (!commandSetQueue.isEmpty())
+               dataElement = commandSetQueue.pop();
+         }
+         {
             if (dataElement != null) {
                if (dataElement.type == DataType.TRIGGER)  {  // Set value if is a command trigger only
                   dataElement.value = dataElement.setvalue;
@@ -82,6 +85,14 @@ public abstract class Device extends DataManager implements Runnable, DataTypes 
                logger.finer("Device:popCommand> Device " + this.name + ": Execute command/Write value " 
                            + dataElement.name + " value " + dataElement.setvalue);
                executeCommand(dataElement);
+               // A command that failed leaves its trigger set: reset it, otherwise the trigger
+               // register stays non-zero and the command is replayed at the next Modbus write
+               if (dataElement.type == DataType.TRIGGER && dataElement.value != 0) {
+                  logger.warning("Device:popCommand> Device " + this.name + ": command " + dataElement.name
+                                 + " value " + dataElement.value + " failed");
+                  dataElement.value = 0;
+                  holdingRegisters.setInt16At(dataElement.mbRegisterOffset, 0);
+               }
             }
          }
       }

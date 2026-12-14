@@ -69,6 +69,11 @@ public class GlgPCounter2Gui extends GlgChildGui {
        if ( glgName.contains("Val") && // Val is a tag for object value (double type) property
             !glgName.contains("sub")) {  // sub is reserved for ChildGui items
              glg_bean.SetDTag(glgName, dataElement.value, true);
+             // Acquisition programmation: next run time and result of the command check
+             if ( glgName.equals("TimeVal") && op != null ) {
+                glg_bean.SetSTag("NextRunStr", op.getNextRunString(), true);
+                glg_bean.SetSTag("CmdCheckStr", op.getCommandCheckString(), true);
+             }
              logger.finer("GlgGui:updateGui> UPDATE Val for glgName=" + glgName + " dataElement name=" + 
              dataElement.name + " type=" + dataElement.type + " value=" + 
              dataElement.value);

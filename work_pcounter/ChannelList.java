@@ -486,14 +486,32 @@ put("AlarmComTCMuxShieldCol","TCMUX_COMST");
 //
 Hashtable<Integer, String> PCounterINSTRSTATUS = new Hashtable<Integer, String>(){
 
+// Error status of the data record (register 41033, Particles Plus 9000 Modbus Register Map v1.5): one bit per error
 private static final long serialVersionUID = 354054054060L;
 { 
-put(0,"OK");
-put(1,"Flow Error");
-put(2,"Laser Error");
-put(4,"RTCC Error");
-put(8,"Internal Error");
-put(255,"-");                      
+put(0x0001,"Laser Error");
+put(0x0002,"PhotoAmp Error");
+put(0x0004,"Flow Error");
+put(0x0008,"Invalid config");
+put(0x0010,"Invalid calib");
+put(0x0020,"Invalid fpga");
+put(0x0040,"FPGA Err");
+put(0x0080,"RTCC Error");
+put(0x0100,"Memory Error");
+put(0x0200,"System Error");
+}
+@Override
+public synchronized String get(Object key) {
+   int v = ((Integer) key).intValue();
+   if ( v == 0 ) return "OK";
+   if ( v == 255 ) return "-";   // no communication with the counter
+   String str = null;
+   for (int bit = 1; bit <= 0x0200; bit <<= 1) {
+      if ( (v & bit) == 0 ) continue;
+      if ( str == null ) str = super.get(bit);
+      else return str + " +";   // more than one error
+   }
+   return ( str != null ) ? str : "Error " + v;
 }};
 
 
@@ -502,11 +520,13 @@ Hashtable<Integer,GlgPoint> PCounterColorINSTRSTATUS = new Hashtable<Integer, Gl
 private static final long serialVersionUID = 354054054062L;
 { 
 put(0,new GlgPoint(0.,1.,0.));
-put(1,new GlgPoint(1.,0.7,0.));
-put(2,new GlgPoint(1.,0.,0.));
-put(4,new GlgPoint(1.,0.,0.));
-put(6,new GlgPoint(1.,0.,0.));
+put(1,new GlgPoint(1.,0.,0.));
 put(255,new GlgPoint(0.5,0.5,0.5));
+}
+@Override
+public synchronized GlgPoint get(Object key) {
+   int v = ((Integer) key).intValue();
+   return super.get( ( v == 0 || v == 255 ) ? v : 1 );   // green = OK, grey = no communication, red = any error
 }};
 
 //
