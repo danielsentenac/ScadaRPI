@@ -431,8 +431,7 @@ public class Operation implements DataTypes, Runnable  {
        							", and timeInter=" + String.valueOf(timeInter));
        // Stop Acquisition
        stopAcquisition();
-       setAcqTime(0);
-       setTimeInter(0);
+       // The acquisition time and the interval are kept: START after STOP runs the same programmation again
        setTime(0);
        // Resetting all parameters and switch to IDLE state
        mode = OpMode.IDLE;
@@ -482,6 +481,12 @@ public class Operation implements DataTypes, Runnable  {
           while (true) {             
              switch (mode) {
                 case START: /* Set initial time and start ramp */ 
+                            if ( acqTime <= 0 ) { // No acquisition time: nothing to run (it would switch the pump on and off endlessly)
+                                logger.warning("Operation::run> START refused: the acquisition time is 0");
+                                mode = OpMode.IDLE;
+                                saveState();
+                                break;
+                            }
                             if ( startTime == 0 ) {
                                 logger.fine("Operation::run> START Ramp");
                                 startTime = System.currentTimeMillis();
