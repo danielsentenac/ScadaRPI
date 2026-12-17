@@ -132,7 +132,7 @@ public class RgaHidenHal201RC extends Device {
               resetDevice();
            }
            else {
-              d2.value = Double.parseDouble(serDataR.split(" ")[0]);
+              d2.value = parseValue(serDataR);
            }
         }
         /****************************************************************************************/
@@ -329,35 +329,35 @@ public class RgaHidenHal201RC extends Device {
                serDataW = "lget electron-energy\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                 d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                 d.value = parseValue(serDataR);
                break;
             case 2:
                d = getDataElement("MULTIPLIER");
                serDataW = "lget multiplier\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                break;
             case 3:
                d = getDataElement("EMISSION");
                serDataW = "lget emission\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                break;
             case 4:
                d = getDataElement("FOCUS");
                serDataW = "lget focus\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                break;
             case 5:
                d = getDataElement("CAGE");
                serDataW = "lget cage\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                break;
             case 6:
                d = getDataElement("FILAMENT");
@@ -365,14 +365,14 @@ public class RgaHidenHal201RC extends Device {
                serDataR = getAnswerFromDevice(serDataW);
                int res = -99;
                if ( serDataR != null )
-                  res = Integer.parseInt(serDataR.substring(0,1));
+                  res = (int) parseValue(serDataR);
                if ( res == 1 )
                   d.value = 1; // F1 is in use
                else if ( res == 0 ) {
                   serDataW = "lget F2\r";
                   serDataR = getAnswerFromDevice(serDataW);
                   if ( serDataR != null )
-                     res = Integer.parseInt(serDataR.substring(0,1));
+                     res = (int) parseValue(serDataR);
                   if ( res == 1 )
                   d.value = 2;  // F2 is in use
                   else if ( res == 0 )
@@ -395,7 +395,7 @@ public class RgaHidenHal201RC extends Device {
                serDataW = "lget mode\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                // Update status
                GetAllParamsFromDevice();
                break;
@@ -404,7 +404,7 @@ public class RgaHidenHal201RC extends Device {
                serDataW = "lget degas\r";
                serDataR = getAnswerFromDevice(serDataW);
                if ( serDataR != null )
-                  d.value = Double.parseDouble(serDataR.split(" ")[0]);
+                  d.value = parseValue(serDataR);
                break;
             case 10:
                d = getDataElement("MODE");
@@ -419,37 +419,82 @@ public class RgaHidenHal201RC extends Device {
                }
                break;
             }
-            // Reset TRIGGER value
-            if (e.type == DataType.TRIGGER) {
-               Thread.sleep(2000); // Wait before resetting
-               e.value = 0;
-               holdingRegisters.setInt16At(e.mbRegisterOffset, 0);
-            }
       }
       catch (Exception ex) {
         ex.printStackTrace();
         logger.log(Level.SEVERE, "RgaHidenHal201RC>executeCommand:" + ex.getMessage());
         logger.log(Level.WARNING, "RgaHidenHal201RC:executeCommand> Communication with " + name + " interrupted");
      }
+     // Reset TRIGGER value, also when the command failed
+     if (e.type == DataType.TRIGGER) {
+        try {
+           Thread.sleep(2000); // Wait before resetting
+           e.value = 0;
+           holdingRegisters.setInt16At(e.mbRegisterOffset, 0);
+        }
+        catch (Exception ex) {
+           logger.log(Level.SEVERE, "RgaHidenHal201RC>executeCommand: trigger reset " + ex.getMessage());
+        }
+     }
    }
 
    private String getAnswerFromDevice(String query) 
             throws UnsupportedEncodingException, InterruptedException, IOException {
-      String answerStr = null;
-      byte [] answer = null;
-      //Thread.sleep(200); // Essential to get good timing through communication channel
-      logger.finer("RgaHidenHal201RC:getAnswerFromDevice> write to device:" + query + 
+      // Discard any late reply to a previous command: otherwise it is read as
+      // the answer to this query (e.g. after "lset mode 1" the RGA answers
+      // slowly and "lget electron-energy" used to get "1\r\n70.0").
+      boolean expectsValue = query.startsWith("lget") || query.startsWith("sget");
+      StringBuilder stale = new StringBuilder();
+      while ( expectsValue && rs232.BytesAvailable() > 0 ) {
+         byte [] b = rs232.Read();
+         if ( b != null ) stale.append(new String(b, "UTF-8"));
+      }
+      if ( stale.length() > 0 )
+         logger.fine("RgaHidenHal201RC:getAnswerFromDevice> " + name + " discarded late reply before "
+                     + query.trim() + ": " + stale.toString().trim());
+
+      logger.finer("RgaHidenHal201RC:getAnswerFromDevice> write to device:" + query +
                      "(length=" + query.length() + ")");
       rs232.Write(query);
       Thread.sleep(500); // Essential to get good timing through communication channel
-      while ( rs232.BytesAvailable() > 0 )
-         answer = rs232.Read();
-      if ( answer != null ) {
-         answerStr = new String(answer, "UTF-8");
-         logger.finer("RgaHidenHal201RC:getAnswerFromDevice> answer from device:" + answerStr + 
-                     "(length=" + answerStr.length() + ")");
+
+      // Get queries must return a value: if it is not there yet, wait for it
+      // (up to REPLY_TIMEOUT_MS) and until the line stays quiet.
+      long deadline = System.currentTimeMillis() + REPLY_TIMEOUT_MS;
+      StringBuilder answer = new StringBuilder();
+      while ( true ) {
+         boolean got = false;
+         while ( rs232.BytesAvailable() > 0 ) {
+            byte [] b = rs232.Read();
+            if ( b != null && b.length > 0 ) {
+               answer.append(new String(b, "UTF-8"));
+               got = true;
+            }
+         }
+         if ( !expectsValue || System.currentTimeMillis() >= deadline ) break;
+         if ( answer.length() > 0 && !got ) break; // reply complete
+         Thread.sleep(answer.length() > 0 ? 100 : 50);
       }
+      if ( answer.length() == 0 ) {
+         if ( expectsValue )
+            logger.fine("RgaHidenHal201RC:getAnswerFromDevice> " + name + " no reply to " + query.trim());
+         return null;
+      }
+      String answerStr = answer.toString();
+      logger.finer("RgaHidenHal201RC:getAnswerFromDevice> answer from device:" + answerStr +
+                     "(length=" + answerStr.length() + ")");
       return answerStr;
+   }
+
+   private static final long REPLY_TIMEOUT_MS = 3000;
+
+   // Numeric value of a get reply: first token of its last non-empty line
+   private static double parseValue(String reply) throws NumberFormatException {
+      if ( reply == null )
+         throw new NumberFormatException("no reply");
+      String [] lines = reply.trim().split("[\\r\\n]+");
+      String last = lines[lines.length - 1].trim();
+      return Double.parseDouble(last.split("\\s+")[0]);
    }
 
    private void initDevice() throws Exception {
@@ -495,37 +540,37 @@ public class RgaHidenHal201RC extends Device {
       serDataW = "lget electron-energy\r";
       serDataR = getAnswerFromDevice(serDataW);
       if (serDataR != null)
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("MULTIPLIER");
       serDataW = "lget multiplier\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("EMISSION");
       serDataW = "lget emission\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("FOCUS");
       serDataW = "lget focus\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("CAGE");
       serDataW = "lget cage\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("OPERATION");
       serDataW = "lget mode\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       d = getDataElement("DEGAS");
       serDataW = "lget degas\r";
       serDataR = getAnswerFromDevice(serDataW);
       if ( serDataR != null )
-         d.value = Double.parseDouble(serDataR.split(" ")[0]);
+         d.value = parseValue(serDataR);
       // Get Mode selection
       d = getDataElement("MODE");
       serDataW = "sget input\r";
@@ -543,13 +588,13 @@ public class RgaHidenHal201RC extends Device {
       serDataR = getAnswerFromDevice(serDataW);
       int result = -99;
       if ( serDataR != null )
-        result = Integer.parseInt(serDataR.substring(0,1));
+        result = (int) parseValue(serDataR);
       if ( result == 1 )
          d.value = 1; // F1 is in use
       else if ( result == 0 ) {
          serDataW = "lget F2\r";
          serDataR = getAnswerFromDevice(serDataW);
-         result = Integer.parseInt(serDataR.substring(0,1));
+         result = (int) parseValue(serDataR);
          if ( result == 1 )
             d.value = 2;  // F2 is in use
          else if ( result == 0 )
