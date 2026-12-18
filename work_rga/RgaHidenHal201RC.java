@@ -16,6 +16,19 @@ public class RgaHidenHal201RC extends Device {
    private Serial_Comm rs232 = null;
    private static final Logger logger = Logger.getLogger("Main");
    private boolean isStarted = false;
+
+   // Diagnostics shown in the RGA plot panel status bar (GUI only, not in Modbus)
+   public volatile String diagScanState = "?";      // controller scan state ("Run:", "Abort:", "" ...)
+   public volatile long diagScanStateTime = 0;      // when diagScanState was read
+   public volatile long diagScanStart = 0;          // when the panel started the current scan
+   public volatile long diagLastDataTime = 0;       // when the last mass value was received
+   public volatile long diagPoints = 0;             // mass values received since the scan start
+   public volatile String diagLastError = "";       // last *Exxx* reply, with its command
+   public volatile long diagLastErrorTime = 0;
+   private long lastStatePoll = 0;
+   private long lastNoDataLog = 0;
+   private static final long STATE_POLL_MS = 10000;
+   private static final long NO_DATA_LOG_MS = 60000;
    private int channelPos = 0;
    private String serial_port;
    private Baud baudrate;
@@ -141,6 +154,9 @@ public class RgaHidenHal201RC extends Device {
            String serDataR = null; 
            if (isStarted == false) {
               isStarted = true;
+              diagScanStart = System.currentTimeMillis();
+              diagPoints = 0;
+              diagLastDataTime = 0;
               // init scan
               InitScanDevice();
               getAnswerFromDevice("lini Ascans\r");
@@ -170,6 +186,7 @@ public class RgaHidenHal201RC extends Device {
               // Parse data answer string
               DataElement d = null;
               logger.finer("RgaHidenHal201RC::updateDeviceData> PARSING DATA NOW");
+              int parsed = 0;
               try {
                  serDataR = serDataR.replace("[{","").replace("}]","");
                  logger.finer("RgaHidenHal201RC::updateDeviceData> serDataR = " + serDataR);
@@ -188,6 +205,7 @@ public class RgaHidenHal201RC extends Device {
                        if (d != null) {
                           logger.finer("AMU " + channelPos + ":" + value);
                           d.value = Math.abs(Double.parseDouble(value));
+                          parsed++;
                        }
                     }
                  }  
@@ -196,7 +214,23 @@ public class RgaHidenHal201RC extends Device {
                  logger.log(Level.SEVERE,"RgaHidenHal201RC::updateDeviceData> Not a double:" + serDataR);
                  if (d != null) d.value = 0;
               }
+              long now = System.currentTimeMillis();
+              if ( parsed > 0 ) {
+                 diagPoints += parsed;
+                 diagLastDataTime = now;
+              }
+              else if ( now - lastNoDataLog > NO_DATA_LOG_MS ) { // raw reply without mass values
+                 lastNoDataLog = now;
+                 logger.fine("RgaHidenHal201RC::updateDeviceData> " + name + " data reply without mass values: \""
+                             + serDataR.trim() + "\"");
+              }
            }
+           // Controller scan state, to see a scan the RGA refuses or aborts
+           if ( System.currentTimeMillis() - lastStatePoll > STATE_POLL_MS )
+              pollScanState();
+        }
+        else if ( d1.value != 255 && System.currentTimeMillis() - lastStatePoll > STATE_POLL_MS ) {
+           pollScanState();
         }
      }
      catch (Exception ex) {
@@ -481,12 +515,31 @@ public class RgaHidenHal201RC extends Device {
          return null;
       }
       String answerStr = answer.toString();
+      if ( answerStr.contains("*E") ) {
+         diagLastError = query.trim() + " -> " + answerStr.trim();
+         diagLastErrorTime = System.currentTimeMillis();
+         logger.fine("RgaHidenHal201RC:getAnswerFromDevice> " + name + " error reply: " + diagLastError);
+      }
       logger.finer("RgaHidenHal201RC:getAnswerFromDevice> answer from device:" + answerStr +
                      "(length=" + answerStr.length() + ")");
       return answerStr;
    }
 
    private static final long REPLY_TIMEOUT_MS = 3000;
+
+   // Read the controller scan state ("sget state" answers e.g. "Run:" or "Abort:")
+   private void pollScanState() throws Exception {
+      lastStatePoll = System.currentTimeMillis();
+      String r = getAnswerFromDevice("sget state\r");
+      if ( r == null ) return;
+      java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"([^\"]*)\"").matcher(r);
+      String state = m.find() ? m.group(1) : r.trim();
+      if ( !state.equals(diagScanState) )
+         logger.fine("RgaHidenHal201RC:pollScanState> " + name + " scan state \"" + diagScanState
+                     + "\" -> \"" + state + "\"");
+      diagScanState = state;
+      diagScanStateTime = lastStatePoll;
+   }
 
    // Numeric value of a get reply: first token of its last non-empty line
    private static double parseValue(String reply) throws NumberFormatException {
