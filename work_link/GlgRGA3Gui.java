@@ -13,12 +13,25 @@ import java.util.logging.Level;
 import javax.swing.JFrame;
 import java.awt.Container;
 import java.awt.GridLayout;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Font;
+import javax.swing.JLabel;
+import javax.swing.BorderFactory;
+import javax.swing.SwingUtilities;
+import java.text.SimpleDateFormat;
 
 public class GlgRGA3Gui extends GlgChildGui {
 
     private static final long serialVersionUID = 364054054075L;
     private static final Logger logger = Logger.getLogger("Main");
     private int amuMax;
+    private RgaHidenHal201RC rga;
+    private JLabel statusBar;
+    private static final long NO_DATA_ALARM_MS = 30000;
+    private static final Color OK_BG = new Color(30, 60, 30);
+    private static final Color ALARM_BG = new Color(150, 20, 20);
+    private static final Color IDLE_BG = new Color(50, 50, 50);
     
     public GlgRGA3Gui (GlgGui _parent, DeviceManager _deviceManager, String _title, String _origin) {
        super(_parent, _deviceManager, _title, _origin);
@@ -33,10 +46,20 @@ public class GlgRGA3Gui extends GlgChildGui {
           // Get RGA amuMax paramenter         
           RgaHidenHal201RC hal201rc = (RgaHidenHal201RC) deviceManager.getDevice("RGA" + origin);
           amuMax = hal201rc.amuMax;
+          rga = hal201rc;
           logger.fine("GlgRGA3Gui::createAndShowGui> loading drawing RGA" + amuMax + ".g");
           glg_bean.SetDrawingFile("RGA" + amuMax + ".g");
           // Add glg_bean component to a frame
-	  content.add( glg_bean ); 
+          // Drawing in the center, RGA diagnostic status bar at the bottom
+          content.setLayout(new BorderLayout());
+	  content.add( glg_bean, BorderLayout.CENTER );
+          statusBar = new JLabel(" ");
+          statusBar.setOpaque(true);
+          statusBar.setBackground(IDLE_BG);
+          statusBar.setForeground(Color.WHITE);
+          statusBar.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+          statusBar.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+          content.add( statusBar, BorderLayout.SOUTH );
           glg_bean.AddListener( GlgObject.INPUT_CB, new InputListener() );
           glg_bean.SetSTag("title", origin, true);
 
@@ -102,6 +125,81 @@ public class GlgRGA3Gui extends GlgChildGui {
           else
              STATUS.put("/RGA/DataGroup/DataSample" + j + "/Value", deviceName + "_"  + index);          
        }
+    }
+
+    protected void updateGui() {
+       super.updateGui();
+       updateStatusBar();
+    }
+
+    // Diagnostic line: says in words what the controller really does
+    private void updateStatusBar() {
+       if ( rga == null || statusBar == null ) return;
+       long now = System.currentTimeMillis();
+       int op = (int) rga.getDataElement("OPERATION").value;
+       int running = (int) rga.getDataElement("RUNNING").value;
+       int fil = (int) rga.getDataElement("FILAMENT").value;
+       double emis = rga.getDataElement("EMISSION").value;
+       int com = (int) rga.getDataElement("COMST").value;
+       String state = rga.diagScanState;
+       boolean scanRunning = state.startsWith("Run");
+       String stateTxt = state.isEmpty() ? "idle" : state.replace(":", "");
+
+       // First part: what is going on, in words
+       String what;
+       Color bg = IDLE_BG;
+       if ( com != 0 ) {
+          what = "NO COMMUNICATION with the RGA controller";
+          bg = ALARM_BG;
+       }
+       else if ( running == 1 ) {
+          long started = rga.diagScanStart;
+          String since = started > 0 ? " for " + age(now - started) : "";
+          if ( rga.diagScanStateTime > started + 5000 && !scanRunning ) {
+             what = "RGA REFUSES TO SCAN: scan asked" + since + ", controller stays " + stateTxt
+                    + (rga.diagPoints == 0 ? ", no mass data received" : "");
+             bg = ALARM_BG;
+          }
+          else if ( rga.diagLastDataTime == 0 && started > 0 && now - started > NO_DATA_ALARM_MS ) {
+             what = "NO MASS DATA: scan asked" + since + ", controller " + stateTxt;
+             bg = ALARM_BG;
+          }
+          else if ( rga.diagLastDataTime > 0 && now - rga.diagLastDataTime > NO_DATA_ALARM_MS ) {
+             what = "DATA STOPPED: last mass values " + age(now - rga.diagLastDataTime) + " ago, controller " + stateTxt;
+             bg = ALARM_BG;
+          }
+          else {
+             what = "Scanning"
+                    + (rga.diagLastDataTime > 0 ? ": last data " + age(now - rga.diagLastDataTime) + " ago" : ": waiting for first data");
+             bg = OK_BG;
+          }
+       }
+       else
+          what = "Scan stopped";
+
+       StringBuilder line = new StringBuilder(what);
+       line.append("  |  ").append(op == 1 ? "Operation" : "Standby");
+       line.append("  |  Filament ").append(fil == 0 ? "none" : "F" + fil);
+       line.append("  |  Emission set ").append((int) emis).append(" uA");
+       if ( !rga.diagLastError.isEmpty() && now - rga.diagLastErrorTime < 3600000 )
+          line.append("  |  Last error ").append(age(now - rga.diagLastErrorTime)).append(" ago: ")
+              .append(rga.diagLastError);
+       final String text = line.toString();
+       final Color color = bg;
+       SwingUtilities.invokeLater(new Runnable() {
+          public void run() {
+             statusBar.setText(text);
+             statusBar.setToolTipText(text);
+             statusBar.setBackground(color);
+          }
+       });
+    }
+
+    private static String age(long ms) {
+       long s = ms / 1000;
+       if ( s < 60 ) return s + " s";
+       if ( s < 3600 ) return (s / 60) + " min " + (s % 60) + " s";
+       return (s / 3600) + " h " + ((s % 3600) / 60) + " min";
     }
 
     public void updateGuiFeatures(String glgName, DataElement dataElement) {

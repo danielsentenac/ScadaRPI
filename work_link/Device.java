@@ -25,6 +25,7 @@ public abstract class Device extends DataManager implements Runnable, DataTypes 
    protected int comm_cnt_failure = 0;
    protected int comm_max_failure = 5;
    private Thread thread;
+   protected int sleepPeriod = 1000;
    public  LinkedList<DataElement> commandSetQueue = new LinkedList<DataElement>();
 
    public abstract void updateDeviceData();
@@ -166,7 +167,7 @@ public abstract class Device extends DataManager implements Runnable, DataTypes 
            modbusmutex.lock();
            updateModbusRegisters();
            modbusmutex.unlock();
-           Thread.sleep(1000);
+           Thread.sleep(sleepPeriod);
         }
      }
      catch (InterruptedException e) {
